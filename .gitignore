@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+.env*
+*.local
+*.log
+*.plist
+*.yaml
+*.yml
+*.json
+*.db*
+*.pem
+*.key
+*.sock
+private/
