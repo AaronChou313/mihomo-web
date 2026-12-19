@@ -167,9 +167,9 @@ class Engine:
             if s.connect_ex(('127.0.0.1',self.controller_port))==0: raise ValueError('本机控制端口已被占用')
         if not self.system_tun:
             with socket.socket() as check:
-                try:
-                    check.bind(('127.0.0.1', self.mixed_port))
-                except OSError:
+                # A recently closed connection can leave TIME_WAIT without a listener.
+                check.settimeout(.3)
+                if check.connect_ex(('127.0.0.1', self.mixed_port)) == 0:
                     raise ValueError('代理端口已占用，请更换 --mixed-port') from None
         logfile=self.home/'engine.log'
         if logfile.exists() and logfile.stat().st_size>8*1024*1024: logfile.replace(self.home/'engine.previous.log')

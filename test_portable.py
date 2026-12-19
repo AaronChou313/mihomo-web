@@ -43,7 +43,8 @@ class PortableTests(unittest.TestCase):
         web.post('profiles/'+row['id']+'/activate').raise_for_status()
         web.post('engine/start').raise_for_status()
         self.addCleanup(lambda: web.post('engine/stop'))
-        web.post('engine/restart').raise_for_status()
+        restart = web.post('engine/restart')
+        self.assertEqual(restart.status_code, 200, restart.text)
         self.assertTrue(web.get('overview').json()['running'])
         key = Path(tmp.name)/'key'
         key.write_text(json.loads((key.parent/'engine/secret.json').read_text()))

@@ -25,6 +25,14 @@ mihomo-web
 
 默认配置目录为 `~/.config/mihomo-web/portable`。用 `--state` 指定独立目录，`--port` 修改网页端口，托管模式可用 `--mixed-port`、`--controller-port` 修改默认 7890、19090。每个实例使用单独目录和端口。不要分享状态目录。运行 `mihomo-web --help` 查看参数。
 
+## 登录后后台运行
+
+确认前台运行正常后，先用 Ctrl+C 退出，再将同一组启动参数附在 `mihomo-web --install-login` 后。使用 `mihomo-web --remove-login` 取消。保留 Python 环境、内核和密钥文件的安装路径。不要使用管理员账号运行通用模式。
+
+- macOS 使用用户 LaunchAgent，Linux 使用 systemd 用户服务，注册后立即启动。Linux 可用 `journalctl --user -u mihomo-web` 查看日志。
+- Windows 在当前用户启动文件夹创建快捷方式，使用 pythonw.exe，下次登录生效。删除快捷方式不会终止当前进程。
+- 这些是登录启动项，未登录的服务器需自行配置用户服务的持久化。Mac 系统 TUN 安装请使用下节的专用方案。
+
 ## macOS 专用系统服务
 
 面向需要远程管理的 Mac。系统服务负责代理内核与 TUN，用户登录后启动 Web 服务，关闭浏览器不影响代理。界面参考 FlClash。仅面向可信单用户环境，没有用户账号、角色隔离或公网访问防护。

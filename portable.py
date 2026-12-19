@@ -25,13 +25,35 @@ def main():
     p.add_argument('--mixed-port', type=int, default=7890)
     p.add_argument('--controller-port', type=int, default=19090)
     p.add_argument('--state', type=Path, default=Path.home()/'.config/mihomo-web/portable')
+    login = p.add_mutually_exclusive_group()
+    login.add_argument('--install-login', action='store_true', help='Register a per-user login service')
+    login.add_argument('--remove-login', action='store_true', help='Remove the per-user login service')
     args = p.parse_args()
+    if args.install_login or args.remove_login:
+        if not __package__:
+            p.error('Install the package first, then use mihomo-web --install-login')
+        from .login_service import register
+        if args.remove_login:
+            return register([], remove=True)
     ports = [args.port, args.attach] if args.attach is not None else [args.port,args.mixed_port,args.controller_port]
     if len(set(ports)) != len(ports) or not all(0 < port < 65536 for port in ports):
         p.error('Choose distinct ports between 1 and 65535')
     if args.secret_file and not args.attach:
         p.error('--secret-file requires --attach')
     home = args.state.expanduser().resolve()
+    if args.install_login:
+        options = ['--port', str(args.port), '--state', str(home)]
+        if args.attach:
+            options.extend(['--attach',str(args.attach)])
+            if args.secret_file:
+                options.extend(['--secret-file',str(args.secret_file.resolve(strict=True))])
+        else:
+            binary = shutil.which(args.binary or 'mihomo')
+            if not binary:
+                p.error('Specify --binary PATH')
+            options.extend(['--binary',str(Path(binary).resolve()),'--mixed-port',str(args.mixed_port),
+                            '--controller-port',str(args.controller_port)])
+        return register(options)
     os.environ.update(MIHOMO_WEB_STATE=str(home), MIHOMO_WEB_PORT=str(args.port),
                       MIHOMO_WEB_HOSTS='127.0.0.1')
     if args.attach:
