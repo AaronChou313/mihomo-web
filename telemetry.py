@@ -10,7 +10,10 @@ from typing import Any
 
 import httpx
 
-import broker
+if __package__:
+    from . import broker
+else:
+    import broker
 
 SERVICES = [
     {"id": "google", "name": "Google", "url": "https://www.gstatic.com/generate_204"},
@@ -164,7 +167,7 @@ class Telemetry:
     async def refresh_exit_info(self) -> dict[str, Any]:
         try:
             async with httpx.AsyncClient(
-                proxy="http://127.0.0.1:7891", trust_env=False, timeout=8.0
+                proxy=broker.proxy_url(), trust_env=False, timeout=8.0
             ) as client:
                 resp = await client.get("https://ipinfo.io/json")
                 if resp.is_success:
@@ -187,7 +190,7 @@ class Telemetry:
             t0 = time.monotonic()
             try:
                 async with httpx.AsyncClient(
-                    proxy="http://127.0.0.1:7891", trust_env=False, timeout=8.0, follow_redirects=False
+                    proxy=broker.proxy_url(), trust_env=False, timeout=8.0, follow_redirects=False
                 ) as client:
                     r = await client.get(svc["url"], headers={"User-Agent": "Mozilla/5.0"})
                 ms = round((time.monotonic() - t0) * 1000)

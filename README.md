@@ -1,10 +1,35 @@
 # Mihomo Web
 
-A macOS service and browser dashboard for running [Mihomo](https://github.com/MetaCubeX/mihomo) without a desktop proxy client. Includes a privileged process supervisor, a user-level FastAPI server and a build-free JavaScript UI. The upstream proxy engine is installed separately.
+[![Cross-platform tests](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml/badge.svg)](https://github.com/AaronChou313/mihomo-web/actions/workflows/test.yml) · [Apache-2.0](LICENSE)
+
+Run a local Mihomo instance or connect to an existing controller from a browser. Python 3.11+ on macOS, Windows and Linux. No Electron or frontend build required. Install [Mihomo](https://github.com/MetaCubeX/mihomo) separately.
+
+## 快速开始
+
+在已安装 Python 和 Git 的终端执行。建议使用独立环境，或用 pipx install 替代下面的 pip install。
+
+```sh
+python -m pip install git+https://github.com/AaronChou313/mihomo-web.git
+mihomo-web
+```
+
+打开 <http://127.0.0.1:9787>。仅安装了内核时，确保 mihomo 或 mihomo.exe 在 PATH 中，或运行 `mihomo-web --binary "内核完整路径"`。在「配置」添加可信订阅或 YAML，选择配置后在仪表盘启动。应用程序可使用 127.0.0.1:7890 作为 HTTP 或 SOCKS 代理。不要与已有客户端争用端口。
+
+| 场景 | 启动方式 | 权限和数据 |
+|---|---|---|
+| 独立托管 | `mihomo-web` | 普通用户运行，管理独立进程、订阅、刷新、校验和配置切换。关闭 Web 服务时停止子进程，保留上次启用状态 |
+| 已有内核 | `mihomo-web --attach 9090 --secret-file "密钥文件路径"` | 使用已有 external-controller 的回环端口。文件仅放密钥原文。无密钥时省略该参数。读取代理提供方、连接和规则，允许测速、切换策略和断开连接。保留原服务的配置和生命周期管理权 |
+| Mac 系统 TUN | 见下方独立安装步骤 | 专用特权守护程序，不与上面两种方式同时占用同一端口 |
+
+通用模式只监听回环，不修改系统代理、TUN 或防火墙。已有内核无法通过标准控制接口还原原始订阅链接，外部模式仅展示内核报告的提供方。控制器应绑定 127.0.0.1 并设置密钥。远程访问推荐使用 SSH 本地端口转发。请勿将控制台直接公开。
+
+默认配置目录为 `~/.config/mihomo-web/portable`。用 `--state` 指定独立目录，`--port` 修改网页端口，托管模式可用 `--mixed-port`、`--controller-port` 修改默认 7890、19090。每个实例使用单独目录和端口。不要分享状态目录。运行 `mihomo-web --help` 查看参数。
+
+## macOS 专用系统服务
 
 面向需要远程管理的 Mac。系统服务负责代理内核与 TUN，用户登录后启动 Web 服务，关闭浏览器不影响代理。界面参考 FlClash。仅面向可信单用户环境，没有用户账号、角色隔离或公网访问防护。
 
-## 从源码安装
+### 从源码安装
 
 准备 macOS、Command Line Tools（含 /usr/bin/python3）、[uv](https://docs.astral.sh/uv/) 和可信的 Mihomo 可执行文件。先检查源码和二进制来源，避免同时运行其他代理或 VPN。首次启用 TUN 前确保有本地恢复手段。
 
@@ -14,7 +39,7 @@ sudo /usr/bin/python3 -I install-daemon.py --binary "$(command -v mihomo)"
 bash install.sh
 ```
 
-打开 <http://127.0.0.1:9787>，在配置页导入可信的 Clash/Mihomo YAML 或订阅，选择配置后在仪表盘启动内核。全新安装默认停机。混合代理端口 7891，控制接口仅监听回环 19090。系统代理、TUN 和局域网共享分别控制。
+打开 <http://127.0.0.1:9787>，在配置页导入可信的 Clash/Mihomo YAML 或订阅，选择配置后在仪表盘启动内核。全新安装默认停机。此模式混合代理端口 7891，控制接口仅监听回环 19090。系统代理、TUN 和局域网共享分别控制。
 
 - 系统服务默认名为 `local.mihomo-web.daemon`，将程序和内核复制到 `/Library/Application Support/MihomoWeb`。升级时重新执行安装命令，可省略 `--binary` 保留内核。每次都要带上原有定制参数。用 `--exclude` 指定额外绕过 TUN 的 CIDR，用 `--lan` 明确允许共享的网段，多个值用逗号分隔。远程管理地址应先加入绕过列表。
 - 用户服务默认名为 `local.mihomo-web`，直接使用检出目录及其 .venv。更新 Python 或依赖后重新运行 `bash install.sh`。配置库默认在 `~/.config/mihomo-web`，可通过 `MIHOMO_WEB_STATE` 更改。订阅、导出文件、日志和系统服务目录可能含有敏感数据，请勿分享。
@@ -39,7 +64,12 @@ bash install.sh
 ```sh
 uv venv --python '>=3.11' .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/python -m unittest -v test_mihomo
+.venv/bin/python -m unittest -v test_mihomo test_portable
 ```
 
 测试使用临时状态和模拟接口。PATH 中有 mihomo 时也会启动独立的非 TUN 内核。测试不覆盖真实系统路由变更、重启恢复或浏览器端渲染。
+
+
+## 许可
+
+本项目使用 [Apache License 2.0](LICENSE)。上游 Mihomo 由用户另行安装，遵循其自身许可证。测试流程只在临时目录下载并验证上游内核，发布包不包含该二进制。

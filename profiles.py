@@ -15,7 +15,10 @@ import httpx
 import yaml
 from fastapi import HTTPException
 
-import broker
+if __package__:
+    from . import broker
+else:
+    import broker
 
 STATE_DIR = Path(os.getenv("MIHOMO_WEB_STATE", "~/.config/mihomo-web")).expanduser()
 LIBRARY_PATH = STATE_DIR / "profiles.json"
@@ -87,7 +90,7 @@ async def download_subscription(url: str) -> tuple[str, dict[str, Any]]:
             # Retry via local Mihomo proxy if direct failed
             try:
                 async with httpx.AsyncClient(
-                    proxy="http://127.0.0.1:7891", trust_env=False, timeout=25.0, follow_redirects=True
+                    proxy=broker.proxy_url(), trust_env=False, timeout=25.0, follow_redirects=True
                 ) as client:
                     resp = await client.get(url.strip(), headers=headers)
                 resp.raise_for_status()

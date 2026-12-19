@@ -31,7 +31,11 @@
   function renderDashboard(root) {
     const d = state.overview;
     if (!d) {
-      root.innerHTML = `<div class="page-header"><h1 class="page-title">仪表盘</h1></div><div class="card">正在连接 macOS Mihomo 内核…</div>`;
+      root.innerHTML = `<div class="page-header"><h1 class="page-title">仪表盘</h1></div><div class="card">正在连接 Mihomo 内核…</div>`;
+      return;
+    }
+    if (d.error) {
+      root.innerHTML = `<div class="card">无法读取内核状态 · ${esc(d.error)}</div>`;
       return;
     }
     const tel = d.telemetry || {};
@@ -77,13 +81,13 @@
               <div style="min-width:0">
                 <div class="exit-ip">${esc(exit.ip || (d.running ? (exit.checked_at ? "未获取到出口 IP" : "探测中…") : "未连接"))}</div>
                 <div class="tag-row">
-                  <span class="mini-tag">${esc(exit.city || "macOS 出口")}</span>
+                  <span class="mini-tag">${esc(exit.city || "出口")}</span>
                   <span class="mini-tag good">端口 :${esc(d.mixed_port)}</span>
                 </div>
               </div>
             </div>
             <div class="hero-meta">
-              <div class="meta-kv"><small>运行时长</small><strong>${fmtDuration(d.uptime_sec)}</strong></div>
+              <div class="meta-kv"><small>运行时长</small><strong>${d.external ? "外部内核" : fmtDuration(d.uptime_sec)}</strong></div>
               <div class="meta-kv"><small>组织</small><strong>${esc((exit.org || "—").replace(/^AS\d+\s*/, ""))}</strong></div>
             </div>
           </div>
@@ -228,11 +232,16 @@
       </div>
     `;
 
+    if (d.external) {
+      const power = document.getElementById("btnPower");
+      power.disabled = true;
+      power.title = "外部内核由原服务管理";
+    }
     if (!d.settings_supported || !d.running) {
       for (const id of ["swSystemProxy","swTun","swLan"]) {
         const button = document.getElementById(id);
         button.disabled = true;
-        button.title = d.running ? "等待升级系统守护程序" : "请先启动内核";
+        button.title = d.running ? "由原服务或操作系统管理" : "请先启动内核";
       }
     }
     for (const id of ["btnProbeAll","btnProbeSvc"]) {

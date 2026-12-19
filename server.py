@@ -1,4 +1,4 @@
-"""Standalone Mac Mihomo Web Controller (FlClash-inspired UI)."""
+"""Standalone Mihomo Web Controller (FlClash-inspired UI)."""
 from __future__ import annotations
 
 import asyncio
@@ -16,10 +16,12 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-import broker
-import profiles
-import system_proxy
-from telemetry import Telemetry
+if __package__:
+    from . import broker, portable, profiles, system_proxy
+    from .telemetry import Telemetry
+else:
+    import broker, portable, profiles, system_proxy
+    from telemetry import Telemetry
 
 PORT = int(os.getenv("MIHOMO_WEB_PORT", "9787"))
 GATEWAY = os.getenv("MIHOMO_WEB_GATEWAY", "")
@@ -46,6 +48,8 @@ app = FastAPI(title="Mihomo Web", docs_url=None, redoc_url=None, openapi_url=Non
 profiles.STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 @app.middleware("http")
 async def protect(request: Request, call_next):
+    if portable.controller and request.url.path.startswith("/api/profiles") and (request.url.path != "/api/profiles" or request.method != "GET"):
+        return Response(status_code=403)
     host = request.headers.get("host", "")
     local = request.client.host == "127.0.0.1" and host in (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
     if request.headers.get("sec-fetch-site") == "cross-site" and request.url.path.startswith("/api/"):
@@ -171,7 +175,7 @@ async def overview():
             rules_count = len(rules.get("rules") or [])
         except Exception:
             pass
-    lib = profiles.list_profiles()
+    lib = {"items": []} if portable.controller else profiles.list_profiles()
     active_prof = next((p for p in lib["items"] if p["active"]), None)
     if active_prof:
         active_prof.pop("url", None)
@@ -183,6 +187,7 @@ async def overview():
         proxy_enabled = await asyncio.to_thread(system_proxy.active, st.get("mixed_port",7891))
     return {
         "running": running,
+        "external": bool(portable.controller),
         "settings_supported": bool(st.get("settings_supported")),
         "engine_ready": bool(st.get("ready")),
         "version": version.get("version", ""),
@@ -301,7 +306,7 @@ async def test_delay(body: DelayBody):
             )
             return {"name": body.name, "delay": res.get("delay")}
         except HTTPException as exc:
-            if exc.status_code == 409 and "HTTP 504" in str(exc.detail):
+            if exc.status_code == 504 or exc.status_code == 409 and "HTTP 504" in str(exc.detail):
                 return {"name": body.name, "delay": None, "error": "超时"}
             raise
 
@@ -376,6 +381,11 @@ async def get_logs():
 
 @app.get("/api/profiles")
 async def api_list_profiles():
+    if portable.controller:
+        data = await broker.request("GET", "/providers/proxies")
+        return {"external": True, "providers": [
+            {"name": name, "count": len(row.get("proxies") or []), "updated": row.get("updatedAt")}
+            for name, row in data.get("providers", {}).items()]}
     return profiles.list_profiles()
 
 
@@ -462,11 +472,11 @@ def _bind_sockets(hosts: list[str], port: int) -> list[socket.socket]:
         if not h:
             continue
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR, 1)
         try:
             s.bind((h, port))
             s.listen(128)
-            s.set_inheritable(True)
+            s.set_inheritable(False)
             socks.append(s)
         except OSError:
             s.close()

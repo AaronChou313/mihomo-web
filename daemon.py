@@ -7,8 +7,11 @@ Never controls another proxy client. No host routing is changed during staging.
 import argparse
 import ipaddress
 import sys
-sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
-import system_proxy
+if not __package__: sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+if __package__:
+    from . import system_proxy
+else:
+    import system_proxy
 import copy
 from contextlib import nullcontext
 import hashlib
@@ -40,7 +43,7 @@ def atomic(path, value):
     fd, name = tempfile.mkstemp(dir=str(path.parent))
     try:
         with os.fdopen(fd, 'w') as f:
-            json.dump(value, f, ensure_ascii=False); f.flush(); os.fsync(f.fileno())
+            json.dump(value, f, ensure_ascii=True); f.flush(); os.fsync(f.fileno())
         os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
@@ -162,11 +165,17 @@ class Engine:
         import socket
         with socket.socket() as s:
             if s.connect_ex(('127.0.0.1',self.controller_port))==0: raise ValueError('本机控制端口已被占用')
+        if not self.system_tun:
+            with socket.socket() as check:
+                try:
+                    check.bind(('127.0.0.1', self.mixed_port))
+                except OSError:
+                    raise ValueError('代理端口已占用，请更换 --mixed-port') from None
         logfile=self.home/'engine.log'
         if logfile.exists() and logfile.stat().st_size>8*1024*1024: logfile.replace(self.home/'engine.previous.log')
         with logfile.open('ab') as log:
             self.process=subprocess.Popen([str(self.binary), '-d', str(self.home), '-f', str(self.home/'config.json')],
-                                          stdout=log, stderr=log, stdin=subprocess.DEVNULL, env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin', 'HOME':str(self.home)})
+                                          stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=None if not self.system_tun else {'PATH':'/usr/bin:/bin:/usr/sbin:/sbin', 'HOME':str(self.home)})
         deadline=time.monotonic()+12
         while time.monotonic()<deadline:
             if self.process.poll() is not None: raise ValueError('Mihomo 启动失败，请查看内核日志')
@@ -183,7 +192,7 @@ class Engine:
 
     def status(self):
         return dict(ready=self.running(), enabled=self.state['enabled'], tun=self.system_tun and self.state.get('tun_enable',True) and self.state['enabled'],
-                    settings_supported=True, system_proxy=system_proxy.active(self.mixed_port),
+                    settings_supported=self.system_tun, system_proxy=system_proxy.active(self.mixed_port) if self.system_tun else False,
                     configured=bool(self.state['source']), revision=digest(self.state),
                     config_revision=digest(self.state['source']), mixed_port=self.mixed_port,
                     pid=self.process.pid if self.running() else None)
@@ -278,7 +287,39 @@ class Engine:
             except subprocess.TimeoutExpired: self.process.kill(); self.process.wait()
 
 
-class Server(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
+def dispatch(engine, method, path, body):
+    readonly_core=method=='GET' and (path in ('/version','/configs','/proxies','/connections','/rules','/providers/proxies','/providers/rules') or re.fullmatch(r'/proxies/[^/]+(?:/delay\?[^\r\n]+)?',path))
+    with nullcontext() if readonly_core else engine.lock:
+        if path=='/engine/state' and method=='GET': result=engine.status()
+        elif path=='/engine/control' and method=='POST': result=engine.change(body or {})
+        elif path=='/engine/validate' and method=='POST': result=engine.validate((body or {}).get('source'))
+        elif path=='/engine/logs' and method=='GET':
+            try:
+                with (engine.home / 'engine.log').open('rb') as log:
+                    log.seek(max(0, os.fstat(log.fileno()).st_size - 32768))
+                    value = log.read().decode(errors='replace')
+            except FileNotFoundError:
+                value = ''
+            # Do not publish URLs (may include subscription tokens) or UUIDs.
+            value=re.sub(r'https?://[^\s"\x1b]+','[URL]',value)
+            value=re.sub(r'\b[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}\b','[credential]',value)
+            result={'text':value}
+        elif method=='GET' and (path in ('/version','/configs','/proxies','/connections','/rules','/providers/proxies','/providers/rules') or re.fullmatch(r'/proxies/[^/]+(?:/delay\?[^\r\n]+)?',path)):
+            result=engine.core(method,path)
+        elif method=='PATCH' and path=='/configs' and isinstance(body,dict) and set(body)=={'mode'} and body['mode'] in ('rule','global','direct'):
+            result=engine.core('PATCH','/configs',body); engine.state['mode']=body['mode']; engine.write_config()
+        elif method=='PUT' and re.fullmatch(r'/proxies/[^/]+',path) and isinstance(body,dict) and set(body)=={'name'}:
+            result=engine.core('PUT',path,body)
+        elif method=='PUT' and re.fullmatch(r'/providers/proxies/[^/]+',path):
+            result=engine.core(method,path)
+        elif method=='GET' and re.fullmatch(r'/providers/proxies/[^/]+/healthcheck',path):
+            result=engine.core(method,path)
+        elif method=='DELETE' and (re.fullmatch(r'/connections(?:/[A-Za-z0-9-]+)?',path) or re.fullmatch(r'/proxies/[^/]+',path)): result=engine.core('DELETE',path)
+        else: raise ValueError('此接口未开放')
+    return result
+
+
+class Server(socketserver.ThreadingMixIn, getattr(socketserver, 'UnixStreamServer', socketserver.TCPServer)):
     allow_reuse_address=True
     daemon_threads=True
     last_retry=0
@@ -310,34 +351,7 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>LIMIT: raise ValueError('请求过大')
             body=json.loads(self.rfile.read(size)) if size else None
-            readonly_core=self.command=='GET' and (self.path in ('/version','/configs','/proxies','/connections','/rules','/providers/proxies','/providers/rules') or re.fullmatch(r'/proxies/[^/]+(?:/delay\?[^\r\n]+)?',self.path))
-            with nullcontext() if readonly_core else engine.lock:
-                if self.path=='/engine/state' and self.command=='GET': result=engine.status()
-                elif self.path=='/engine/control' and self.command=='POST': result=engine.change(body or {})
-                elif self.path=='/engine/validate' and self.command=='POST': result=engine.validate((body or {}).get('source'))
-                elif self.path=='/engine/logs' and self.command=='GET':
-                    try:
-                        with (engine.home / 'engine.log').open('rb') as log:
-                            log.seek(max(0, os.fstat(log.fileno()).st_size - 32768))
-                            value = log.read().decode(errors='replace')
-                    except FileNotFoundError:
-                        value = ''
-                    # Do not publish URLs (may include subscription tokens) or UUIDs.
-                    value=re.sub(r'https?://[^\s"\x1b]+','[URL]',value)
-                    value=re.sub(r'\b[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}\b','[credential]',value)
-                    result={'text':value}
-                elif self.command=='GET' and (self.path in ('/version','/configs','/proxies','/connections','/rules','/providers/proxies','/providers/rules') or re.fullmatch(r'/proxies/[^/]+(?:/delay\?[^\r\n]+)?',self.path)):
-                    result=engine.core(self.command,self.path)
-                elif self.command=='PATCH' and self.path=='/configs' and isinstance(body,dict) and set(body)=={'mode'} and body['mode'] in ('rule','global','direct'):
-                    result=engine.core('PATCH','/configs',body); engine.state['mode']=body['mode']; engine.write_config()
-                elif self.command=='PUT' and re.fullmatch(r'/proxies/[^/]+',self.path) and isinstance(body,dict) and set(body)=={'name'}:
-                    result=engine.core('PUT',self.path,body)
-                elif self.command=='PUT' and re.fullmatch(r'/providers/proxies/[^/]+',self.path):
-                    result=engine.core(self.command,self.path)
-                elif self.command=='GET' and re.fullmatch(r'/providers/proxies/[^/]+/healthcheck',self.path):
-                    result=engine.core(self.command,self.path)
-                elif self.command=='DELETE' and (re.fullmatch(r'/connections(?:/[A-Za-z0-9-]+)?',self.path) or re.fullmatch(r'/proxies/[^/]+',self.path)): result=engine.core('DELETE',self.path)
-                else: raise ValueError('此接口未开放')
+            result = dispatch(engine, self.command, self.path, body)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             status = 409
             result = {'detail': str(error) if isinstance(error, ValueError) else '内核不可用，请查看日志后重试'}

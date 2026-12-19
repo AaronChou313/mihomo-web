@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mihomo-web"
+version = "0.2.0"
+description = "Local web console and process supervisor for Mihomo"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dynamic = ["dependencies"]
+
+[project.scripts]
+mihomo-web = "mihomo_web.portable:main"
+
+[tool.setuptools]
+packages = ["mihomo_web"]
+package-dir = {mihomo_web = "."}
+include-package-data = false
+
+[tool.setuptools.package-data]
+mihomo_web = ["static/*.js", "static/*.css", "static/*.html"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

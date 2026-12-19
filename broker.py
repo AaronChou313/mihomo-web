@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+if __package__:
+    from . import portable
+else:
+    import portable
 from fastapi import HTTPException
 
 DEFAULT_SOCKET = Path(os.getenv("MIHOMO_WEB_SOCKET", "/var/run/mihomo-web.sock"))
@@ -30,6 +34,8 @@ def client(timeout: float = 8.0) -> httpx.AsyncClient:
 
 async def request(method: str, path: str, timeout: float = 8.0, **kwargs: Any) -> Any:
     try:
+        if portable.engine or portable.controller:
+            return await portable.request(method, path, timeout, **kwargs)
         async with client(timeout=timeout) as upstream:
             resp = await upstream.request(method, path, **kwargs)
         payload = resp.json() if resp.content else None
@@ -57,3 +63,10 @@ async def engine_control(action: str, source: dict[str, Any] | None = None) -> A
 
 async def engine_validate(source: dict[str, Any]) -> Any:
     return await request("POST", "/engine/validate", json={"source": source}, timeout=45.0)
+
+
+def proxy_url():
+    port = portable.mixed_port if portable.engine or portable.controller else 7891
+    if not port:
+        raise HTTPException(409, '当前内核未开启 HTTP 或混合代理端口')
+    return f'http://127.0.0.1:{port}'

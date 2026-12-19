@@ -45,6 +45,13 @@
       root.innerHTML = `<div class="page-header"><h1 class="page-title">配置</h1></div><div class="card">正在加载配置列表…</div>`;
       return;
     }
+    if (data.external) {
+      root.innerHTML = `<div class="page-header"><h1 class="page-title">外部订阅</h1></div>
+        <p class="card-sub">由原服务管理。这里显示内核报告的代理提供方，更新订阅请使用原服务。</p>
+        <div class="profile-grid">${data.providers.map(p => `<section class="card profile-card"><strong>${esc(p.name)}</strong>
+        <div class="card-sub">${p.count} 个节点 · ${esc(p.updated || "无更新时间")}</div></section>`).join("") || "暂无提供方"}</div>`;
+      return;
+    }
     const items = data.items || [];
     root.innerHTML = `
       <div class="page-header">
@@ -200,6 +207,7 @@
     const rs = document.getElementById("ruleSearch");
     if (rs) rs.oninput = e => { state.ruleSearch = e.target.value; render(); };
 
+    document.getElementById("btnRestartKernel").hidden = !!state.overview?.external;
     document.getElementById("btnRestartKernel").onclick = async () => {
       toast("正在重启 Mihomo 内核…");
       try {
