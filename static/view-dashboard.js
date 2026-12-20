@@ -50,8 +50,9 @@
     const appPct = memTotal ? Math.round(((tel.mem_app || 0) / memTotal) * 100) : 50;
     const svcs = d.running ? d.services || [] : [];
     const serviceLabel = s => {
+      if (s.status === "region_restricted") return "地区受限";
+      if (s.status === "timeout") return "超时";
       if (s.ms == null) return "连接失败";
-      if (s.id === "openai" && s.code === 401) return s.ms + " ms · 未登录";
       return (s.ok ? "" : "HTTP " + s.code + " · ") + s.ms + " ms";
     };
     const groups = d.visible_groups || [];
@@ -188,7 +189,7 @@
           <div class="svc-list">
             ${svcs.length ? svcs.map(s => `
               <div class="svc-pill">
-                <span><i class="svc-dot" style="background:${s.ok ? "var(--good)" : s.code === 401 ? "var(--text-dim)" : "var(--bad)"}"></i>${esc(s.name)}</span>
+                <span><i class="svc-dot" style="background:${s.ok ? "var(--good)" : s.status === "region_restricted" ? "var(--warn)" : "var(--bad)"}"></i>${esc(s.name)}</span>
                 <span class="card-sub">${esc(serviceLabel(s))}</span>
               </div>
             `).join("") : `<div class="card-sub">${d.running ? "正在探测常用服务…" : "内核已停止"}</div>`}

@@ -23,6 +23,22 @@ SERVICES = [
 ]
 
 
+def probe_status(service: str, response: httpx.Response) -> str:
+    code = response.status_code
+    if service == "openai" and code in (401, 403):
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        error = payload.get("error", payload) if isinstance(payload, dict) else {}
+        if isinstance(error, dict) and error.get("code") == "unsupported_country_region_territory":
+            return "region_restricted"
+        # The models endpoint expects credentials. This probe deliberately sends none.
+        if code == 401:
+            return "reachable"
+    return "reachable" if 200 <= code < 400 else "http_error"
+
+
 class Telemetry:
     def __init__(self) -> None:
         self.up_bps = 0
@@ -194,10 +210,12 @@ class Telemetry:
                 ) as client:
                     r = await client.get(svc["url"], headers={"User-Agent": "Mozilla/5.0"})
                 ms = round((time.monotonic() - t0) * 1000)
-                ok = 200 <= r.status_code < 400
-                return {**svc, "ok": ok, "code": r.status_code, "ms": ms}
+                status = probe_status(svc["id"], r)
+                return {**svc, "ok": status == "reachable", "status": status, "code": r.status_code, "ms": ms}
+            except httpx.TimeoutException:
+                return {**svc, "ok": False, "status": "timeout", "code": 0, "ms": None}
             except Exception:
-                return {**svc, "ok": False, "code": 0, "ms": None}
+                return {**svc, "ok": False, "status": "connection_failed", "code": 0, "ms": None}
 
         self.service_checks = list(await asyncio.gather(*(probe_one(s) for s in SERVICES)))
         return self.service_checks

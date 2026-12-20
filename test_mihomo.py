@@ -160,3 +160,19 @@ class WebTests(unittest.TestCase):
             with patch.object(profiles,'download_subscription',new_callable=AsyncMock,return_value=(body['text'],{})):
                 self.assertEqual(c.post(path,json={'url':'https://example.org/sub'}).status_code,200)
                 self.assertTrue(c.post(path+'/refresh-all').json()['results'][0]['ok'])
+
+
+class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_results(self):
+        import httpx
+        import telemetry
+        classify = telemetry.probe_status
+        self.assertEqual(classify("openai", httpx.Response(401)), "reachable")
+        self.assertEqual(classify("github", httpx.Response(401)), "http_error")
+        self.assertEqual(classify("openai", httpx.Response(403, text="Denied")), "http_error")
+        restricted = {"error": {"code": "unsupported_country_region_territory"}}
+        self.assertEqual(classify("openai", httpx.Response(403, json=restricted)), "region_restricted")
+        for error, expected in [(httpx.ReadTimeout, "timeout"), (httpx.ConnectError, "connection_failed")]:
+            with patch.object(httpx.AsyncClient, "get", side_effect=error("offline")):
+                results = await telemetry.Telemetry().check_services()
+                self.assertTrue(all(not r["ok"] and r["status"] == expected for r in results))
