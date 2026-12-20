@@ -25,6 +25,19 @@ SERVICES = [
 
 def probe_status(service: str, response: httpx.Response) -> str:
     code = response.status_code
+    if service == "gemini":
+        location = response.headers.get("location", "")
+        if location.startswith(("https://www.google.com/sorry/", "/sorry/")):
+            return "google_challenge"
+        if code == 429:
+            return "rate_limited"
+        if 300 <= code < 400:
+            return "redirect"
+        if code in (200, 403) and any(marker in response.content[:262144].lower() for marker in (
+            b"unsupported_country_region_territory", b"gemini isn't currently supported in your country",
+            "Gemini 目前在你所在的国家/地区尚不受支持".encode(),
+        )):
+            return "region_restricted"
     if service == "openai" and code in (401, 403):
         try:
             payload = response.json()

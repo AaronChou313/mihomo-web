@@ -167,6 +167,13 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         import httpx
         import telemetry
         classify = telemetry.probe_status
+        for code, location, status in [
+            (302, "https://www.google.com/sorry/index?q=test", "google_challenge"),
+            (302, "https://accounts.google.com/", "redirect"),
+            (429, "", "rate_limited"), (200, "", "reachable"), (403, "", "http_error"),
+        ]:
+            self.assertEqual(classify("gemini", httpx.Response(code, headers={"location": location})), status)
+        self.assertEqual(classify("gemini", httpx.Response(403, text="unsupported_country_region_territory")), "region_restricted")
         self.assertEqual(classify("openai", httpx.Response(401)), "reachable")
         self.assertEqual(classify("github", httpx.Response(401)), "http_error")
         self.assertEqual(classify("openai", httpx.Response(403, text="Denied")), "http_error")
